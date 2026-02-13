@@ -1,41 +1,104 @@
-# Prerequisites
-*.d
+/*включение вентилятора версия 1*/
+#include <Wire.h> /*библиотека для работы с I2C протоколом*/
+#include <LiquidCrystal_I2C.h> /* Библиотека для работы с датчиком*/
+#include <DHT.h> /* библиотека для работы с датчиком*/
 
-# Compiled Object files
-*.slo
-*.lo
-*.o
-*.obj
+LiquidCrystal_I2C lcd(0x27, 16, 2); /*0x27 адрес дисплея это уникальный индетификатор устройства в сети, 0x27 наиболее распространненый для LCD дисплея */
+/* настройка дачтика*/
+#define DHT_PIN 2 /* Если встречается это заменить на 2*/
+#define DHT_TYPE DHT11
+DHT dht(DHT_PIN, DHT_TYPE);
+/*создаем датчик с настройками пин=2(пин ардуино) тип dht11*/
 
-# Precompiled Headers
-*.gch
-*.pch
+/*настройка вентилятора*/
+#define FAN_PIN 3
+#define TEMP_THRESHOLD_HIGH 29 /*температура включения */
+#define TEMP_THRESHOLD_LOW 28.5 /*температура выключения*/
 
-# Linker files
-*.ilk
+bool fanState = false; /* выключен*/
+unsigned long lastDisplayUpdate = 0;
+/*unsigned long тип переменной для хранения времени */
 
-# Debugger Files
-*.pdb
+/*главная функция установки настроек нашего проекта срабатывает один раз*/
+void setup() {
+  lcd.init (); /* создание дисплея в проект*/
+  lcd.backlight(); /* включение подсветки дисплея*/
+  Serial.begin(9600); /* 9600 скорость передачи данных, консоль где выводится информация от ардуино*/
+  pinMode(FAN_PIN, OUTPUT); /*3 пин ардуино работает на выход*/
+  analogWrite(FAN_PIN, 255); // Изначально вентилятор выключен (high)
+//короткое приветствие на дисплее
+  lcd.setCursor(0,0);
+  lcd.print("Fan Control v1.0");
+  delay(1500);
+  lcd.clear();
 
-# Compiled Dynamic libraries
-*.so
-*.dylib
-*.dll
+  dht.begin(); /* включение датчика температуры*/
+}
 
-# Fortran module files
-*.mod
-*.smod
+/* функция включения вентилятора*/
+void startFan() {
+  analogWrite(FAN_PIN, 0); //включение вентилятора ШИМ 0% постоянно low */
+  Serial.println(">>>ВЕНТИЛЯТОР ВКЛ"); /*вывод в консоль информации*/
+}
 
-# Compiled Static libraries
-*.lai
-*.la
-*.a
-*.lib
+void stopFan() {
+  analogWrite(FAN_PIN, 255); //включение вентилятора ШИМ 0% постоянно high */
+  Serial.println(">>>ВЕНТИЛЯТОР ВЫКЛ"); /*вывод в консоль информации*/
+}
 
-# Executables
-*.exe
-*.out
-*.app
+/*функция обновления дисплея*/
+void updateDisplay(float temperature, float humidity, bool fanOn) {
+  // Первая строка: Температура и статус вентилятора
+  lcd.setCursor(0,0);
+  lcd.print("T:");
+  lcd.print(temperature, 1); /* 1 означает кол во знаков после запятой*/
+  lcd.print("C FAN:"); /* Означает цельсия, например 25.1C*/
+  lcd.print(fanOn ? "ON " : "OFF");
 
-# debug information files
-*.dwo
+  // Вторая строка: Влажность
+  lcd.setCursor(0,1);
+  lcd.print("H:");
+  lcd.print(humidity, 1); 
+  lcd.print("%:"); 
+  lcd.print(fanOn ? "COOLING" : "MONITOR");
+}
+
+
+
+void loop() {
+  float t = dht.readTemperature(); // Считываем текущую температуру с датчика в переменную T 
+  float h = dht.readHumidity(); // Считываем текущую влажность с датчика в переменную h 
+  
+  if (isnan(t)) {
+    lcd.clear();
+    lcd.print("SENSOR ERROR!");
+    stopFan();
+    fanState = false;
+    Serial.println(">>> ОШИБКА ДАТЧИКА");
+  } else {
+    // Управление с гистерезисом
+    if (!fanState && t >= TEMP_THRESHOLD_HIGH) { // ! отрицание
+      fanState = true;
+      startFan(); // включаем вентилятор
+    } else if (fanState && t <= TEMP_THRESHOLD_LOW) {
+      fanState = false;
+      stopFan();
+    }
+    
+    // Обновляем дисплей не чаще чем раз в 500ms
+    if (millis() - lastDisplayUpdate > 500) {
+      updateDisplay(t, h, fanState);
+      lastDisplayUpdate = millis();
+    }
+    
+    // Вывод в Serial Monitor - как дублирующая информация по работе нашей системы 
+    Serial.print("T:");
+    Serial.print(t, 1);
+    Serial.print("C H:");
+    Serial.print(h, 1);
+    Serial.print("% FAN:");
+    Serial.println(fanState ? "ON" : "OFF");
+  }
+  
+  delay(1000);
+}
